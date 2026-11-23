@@ -1,0 +1,15 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": [
+      "node",
+      "geojson"
+    ],
+    "noEmit": true
+  },
+  "include": [
+    "../test/**/*.ts",
+    "../scripts/**/*.ts"
+  ],
+  "exclude": []
+}
