@@ -1,7 +1,7 @@
 // State-transition checks: scripted games through the real server rules → which screen the app shows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { screenFor, gameViewFor, overlaysFor, dangerLevel, startBlock, effectivePhase } from '../src/lib/view.ts';
+import { screenFor, gameViewFor, overlaysFor, dangerLevel, startBlock, effectivePhase, heartbeatMs, beatStrength } from '../src/lib/view.ts';
 import { scripted } from './fixtures.ts';
 import type { GameState } from '../src/lib/protocol.ts';
 
@@ -95,4 +95,42 @@ test('lobby start is blocked without a zone or with one player', () => {
   assert.equal(startBlock(g.state(g.host.id)), 'Need at least 2 players');
   const s = g.state(g.host.id); s.zone.center = null;
   assert.equal(startBlock(s), 'Draw the play zone first');
+});
+
+test('heartbeat sound: faster as a chaser closes in, and while outside the zone, speeding up toward elimination', () => {
+  const g = scripted(2, { headStart: { enabled: false }, heartbeat: { enabled: true, distancesM: [100, 50, 20] }, outOfZone: { graceSec: 3, eliminate: true, eliminateSec: 15 } });
+  const r = g.runners[0];
+  g.at(g.chaser.id, 0); g.at(r.id, 200);
+  g.game.handle(g.host.id, { type: 'start_game' });
+  g.advance(1);
+  assert.equal(heartbeatMs(g.state(r.id)), 0, 'safe and inside: silent');
+
+  g.at(g.chaser.id, 160); g.advance(1); // 40 m away → level 2
+  const near = heartbeatMs(g.state(r.id));
+  g.at(g.chaser.id, 190); g.advance(1); // 10 m away → level 3
+  const nearer = heartbeatMs(g.state(r.id));
+  assert.ok(near > 0 && nearer < near, `closer chaser beats faster (${near} → ${nearer})`);
+
+  g.at(g.chaser.id, 0); g.at(r.id, 400); g.advance(1); // chaser far away, runner outside the 300 m zone
+  const justLeft = heartbeatMs(g.state(r.id));
+  assert.ok(justLeft > 0, 'outside the zone beats even with no chaser nearby');
+  g.advance(10);
+  const later = heartbeatMs(g.state(r.id));
+  assert.ok(later < justLeft, `speeds up as the countdown runs (${justLeft} → ${later})`);
+  assert.ok(later >= 300);
+  assert.equal(beatStrength(later), 3);
+
+  g.at(r.id, 200); g.advance(1);
+  assert.equal(heartbeatMs(g.state(r.id)), 0, 'back inside: silent again');
+});
+
+test('heartbeat sound: out of zone with elimination off beats at a steady rate', () => {
+  const g = scripted(2, { headStart: { enabled: false }, outOfZone: { graceSec: 3, eliminate: false } });
+  const r = g.runners[0];
+  g.at(g.chaser.id, 0); g.at(r.id, 400);
+  g.game.handle(g.host.id, { type: 'start_game' });
+  g.advance(1);
+  assert.equal(heartbeatMs(g.state(r.id)), 700);
+  g.advance(5); // grace over → chasers can see the runner
+  assert.equal(heartbeatMs(g.state(r.id)), 450);
 });

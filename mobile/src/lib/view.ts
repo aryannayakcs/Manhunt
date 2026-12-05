@@ -46,6 +46,34 @@ export function overlaysFor(s: GameState): Overlay[] {
 export const dangerLevel = (s: GameState) =>
   effectivePhase(s) === 'headstart' || !s.settings.heartbeat.enabled ? 0 : s.you.heartbeat ?? 0;
 
+/** Milliseconds between heartbeats for each chaser danger level. */
+export const BEAT_MS = [0, 1400, 900, 500];
+
+/**
+ * How often the runner's heartbeat sound plays, in ms, or 0 for silence.
+ * Two things make it beat, and the faster one wins:
+ *  - a chaser nearby: 1400 / 900 / 500 ms for danger levels 1-3;
+ *  - being outside the zone: from 900 ms down to 300 ms as the "you're out" countdown runs down
+ *    (a steady 700 ms, or 450 ms once chasers can see you, when leaving the zone doesn't knock you out).
+ */
+export function heartbeatMs(s: GameState): number {
+  const level = dangerLevel(s);
+  const chaser = level ? BEAT_MS[level] : 0;
+  const y = s.you;
+  let zone = 0;
+  if (y.role === 'runner' && y.status === 'free' && y.inZone === false) {
+    const total = s.settings.outOfZone.eliminateSec;
+    if (y.outOfZoneOutInSec != null && total > 0) zone = Math.round(300 + 600 * Math.min(1, Math.max(0, y.outOfZoneOutInSec / total)));
+    else zone = y.revealedForLeavingZone ? 450 : 700;
+  }
+  if (!chaser) return zone;
+  if (!zone) return chaser;
+  return Math.min(chaser, zone);
+}
+
+/** Haptic strength 1-3 to go with a heartbeat of `ms`. */
+export const beatStrength = (ms: number) => (!ms ? 0 : ms <= 500 ? 3 : ms <= 900 ? 2 : 1);
+
 /** Lobby: why Start is disabled (host), or null. */
 export const startBlock = (s: GameState) =>
   !s.zone.center ? 'Draw the play zone first' : s.players.length < 2 ? 'Need at least 2 players' : null;

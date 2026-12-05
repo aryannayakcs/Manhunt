@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useGame } from '../game/GameProvider.tsx';
 import type { GameState, PublicPlayer } from '../lib/protocol.ts';
 import { catchCandidates, chaserMap, freeRunners, runnerMap, spectatorMap } from '../lib/mapModel.ts';
-import { dangerLevel, effectivePhase, gameViewFor, overlaysFor } from '../lib/view.ts';
+import { BEAT_MS, beatStrength, dangerLevel, effectivePhase, gameViewFor, heartbeatMs, overlaysFor } from '../lib/view.ts';
 import { geoMessage } from '../lib/geoStatus.ts';
 import { distM, fmtAge, fmtM, fmtTime } from '../lib/util.ts';
 import { play } from '../device/sound.ts';
@@ -172,8 +172,6 @@ function HuntList({ s }: { s: GameState }) {
 /* ---------------- Runner ---------------- */
 const DANGER = ['All quiet', 'A chaser is nearby', 'A chaser is close', 'A chaser is very, very near'];
 const DANGER_COL = [T.tx3, T.warn, '#ff7a2c', T.danger];
-const BEAT_MS = [0, 1400, 900, 500];
-
 /** Pulsing danger warning. Says how close, never where. */
 function Danger({ level, big = false }: { level: number; big?: boolean }) {
   const text = <Text accessibilityRole="text" accessibilityLiveRegion="polite" style={{ fontFamily: T.disp, textTransform: 'uppercase', textAlign: 'center', color: DANGER_COL[level], fontSize: big ? (level === 3 ? 58 : 46) : 28, lineHeight: big ? (level === 3 ? 58 : 46) : 28 }}>{DANGER[level]}</Text>;
@@ -188,14 +186,24 @@ function Danger({ level, big = false }: { level: number; big?: boolean }) {
   );
 }
 
-function useHeartbeat(level: number) {
+function useHeartbeat(ms: number) {
+  // The rate can change every second (zone countdown), so each beat schedules the next with the latest
+  // rate instead of restarting an interval, which would skip or double beats.
+  const rate = useRef(ms);
+  useEffect(() => { rate.current = ms; }, [ms]);
+  const on = ms > 0;
   useEffect(() => {
-    if (!level) return;
-    const beat = () => { play('beat'); heartbeatTap(level); };
+    rate.current = ms;
+    if (!on) return;
+    let id: ReturnType<typeof setTimeout>;
+    const beat = () => {
+      if (!rate.current) return;
+      play('beat'); heartbeatTap(beatStrength(rate.current));
+      id = setTimeout(beat, rate.current);
+    };
     beat();
-    const id = setInterval(beat, BEAT_MS[level]);
-    return () => clearInterval(id);
-  }, [level]);
+    return () => clearTimeout(id);
+  }, [on]); // eslint-disable-line react-hooks/exhaustive-deps -- the latest rate comes from the ref
 }
 
 /** Red glow around the screen edge that beats with the heartbeat (web: .vig). */
@@ -219,7 +227,7 @@ export function RunnerView({ s, headStart }: { s: GameState; headStart: boolean 
   const { send } = useGame();
   const y = s.you; const t = s.timers;
   const level = dangerLevel(s);
-  useHeartbeat(level);
+  useHeartbeat(heartbeatMs(s));
   const view = s.settings.runnerView;
   const me = byId(s, y.id);
   const pc = s.pendingCatch && s.pendingCatch.runnerId === y.id ? s.pendingCatch : null;

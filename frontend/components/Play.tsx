@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useGame } from '@/lib/game';
 import type { GameState, PublicPlayer } from '@/lib/protocol';
 import { sfx } from '@/lib/sound';
@@ -149,22 +149,55 @@ function Danger({ level, big = false }: { level: number; big?: boolean }) {
     </>
   );
 }
-function useHeartbeat(level: number) {
+const BEAT_MS = [0, 1400, 900, 500];
+
+/**
+ * How often the runner's heartbeat sound plays, in ms, or 0 for silence. The faster of:
+ *  - a chaser nearby: 1400 / 900 / 500 ms for danger levels 1-3;
+ *  - being outside the zone: from 900 ms down to 300 ms as the "you're out" countdown runs down
+ *    (a steady 700 ms, or 450 ms once chasers can see you, when leaving the zone doesn't knock you out).
+ * Same rule as the phone app (mobile/src/lib/view.ts).
+ */
+function heartbeatMs(s: GameState, level: number): number {
+  const chaser = level ? BEAT_MS[level] : 0;
+  const y = s.you;
+  let zone = 0;
+  if (y.role === 'runner' && y.status === 'free' && y.inZone === false) {
+    const total = s.settings.outOfZone.eliminateSec;
+    if (y.outOfZoneOutInSec != null && total > 0) zone = Math.round(300 + 600 * Math.min(1, Math.max(0, y.outOfZoneOutInSec / total)));
+    else zone = y.revealedForLeavingZone ? 450 : 700;
+  }
+  if (!chaser) return zone;
+  if (!zone) return chaser;
+  return Math.min(chaser, zone);
+}
+
+function useHeartbeat(ms: number) {
+  // The rate can change every second (zone countdown), so each beat schedules the next with the latest
+  // rate instead of restarting an interval, which would skip or double beats.
+  const rate = useRef(ms);
+  useEffect(() => { rate.current = ms; }, [ms]);
+  const on = ms > 0;
   useEffect(() => {
-    if (!level) return;
-    const ms = [0, 1400, 900, 500][level];
-    sfx.beat();
-    const id = setInterval(() => sfx.beat(), ms);
-    return () => clearInterval(id);
-  }, [level]);
+    rate.current = ms;
+    if (!on) return;
+    let id: ReturnType<typeof setTimeout>;
+    const beat = () => {
+      if (!rate.current) return;
+      sfx.beat();
+      id = setTimeout(beat, rate.current);
+    };
+    beat();
+    return () => clearTimeout(id);
+  }, [on]); // eslint-disable-line react-hooks/exhaustive-deps -- the latest rate comes from the ref
 }
 
 export function RunnerView({ s, headStart }: { s: GameState; headStart: boolean }) {
   const { send } = useGame();
   const y = s.you; const t = s.timers;
   const hb = s.settings.heartbeat.enabled ? y.heartbeat ?? 0 : 0;
-  useHeartbeat(headStart ? 0 : hb);
   const level = headStart ? 0 : hb;
+  useHeartbeat(heartbeatMs(s, level));
   const view = s.settings.runnerView;
   const me = byId(s, y.id);
   const pc = s.pendingCatch && s.pendingCatch.runnerId === y.id ? s.pendingCatch : null;
